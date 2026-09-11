@@ -46,6 +46,15 @@ SHELL := /bin/bash
 # PKG_MAIN_IDENTIFIER   component-pkg identifier for main target   e.g. com.jorviksoftware.ASCIISaver.saver
 # PKG_MAIN_FILENAME     component-pkg filename, matches Dist.xml   e.g. ASCIISaver-saver.pkg
 # PKG_MAIN_SCRIPTS      per-main-component scripts dir             e.g. Installer/scripts
+# NESTED_ENTITLEMENTS   space-sep records <bundle-relative-path>=<entitlements>
+#                       Entitlements for a bundle NESTED INSIDE the main one,
+#                       which pass 1 of `sign` would otherwise sign with none.
+#                       e.g. Contents/XPCServices/PDFService.xpc=PDFService/PDFService.entitlements
+#                       A nested XPC service signed without entitlements gets NO
+#                       sandbox, so for a helper whose whole purpose is to be
+#                       more confined than its parent, omitting this is worse
+#                       than not having the helper. A record naming a file that
+#                       does not exist is a hard error, not a silent fallback.
 # HELPER_TARGETS        space-sep colon-records (multi-target).
 #                       Each: <xcodeTarget>:<productName>:<entitlements>:<pkgIdentifier>:<pkgFilename>
 #                       e.g. ASCIISaverCameraAgent:ASCIISaverCameraAgent.app:CameraAgent/ASCIISaverCameraAgent.entitlements:com.jorviksoftware.ASCIISaver.agent:ASCIISaver-agent.pkg
@@ -242,7 +251,32 @@ sign: stamp
 			"$(BUILT_BUNDLE)") continue ;;
 			*/*.framework/*) continue ;;
 		esac
-		codesign --force --sign "$(SIGN_ID)" --options runtime --timestamp "$$NESTED"
+		# A nested bundle may need its own entitlements. Signing an XPC
+		# service with none leaves it UNSANDBOXED, which for a helper that
+		# exists to be more confined than its parent is worse than not
+		# having the helper at all.
+		NESTED_REL="$${NESTED#$(BUILT_BUNDLE)/}"
+		NESTED_ENT=""
+		for REC in $(NESTED_ENTITLEMENTS); do
+			if [[ "$${REC%%=*}" == "$$NESTED_REL" ]]; then
+				NESTED_ENT="$${REC#*=}"
+			fi
+		done
+		if [[ -n "$$NESTED_ENT" ]]; then
+			# Declared but absent is a hard failure. Falling back to an
+			# unentitled signature would produce a build that looks fine,
+			# passes notarisation, and quietly has no sandbox where one
+			# was asked for.
+			if [[ ! -f "$$NESTED_ENT" ]]; then
+				echo "✗ NESTED_ENTITLEMENTS names $$NESTED_ENT for $$NESTED_REL, which does not exist" >&2
+				exit 1
+			fi
+			echo "→ sign nested $$NESTED_REL (entitlements: $$NESTED_ENT)"
+			codesign --force --sign "$(SIGN_ID)" --options runtime --timestamp \
+				--entitlements "$$NESTED_ENT" "$$NESTED"
+		else
+			codesign --force --sign "$(SIGN_ID)" --options runtime --timestamp "$$NESTED"
+		fi
 	done < <(find "$(BUILT_BUNDLE)" -d \( -name '*.app' -o -name '*.xpc' -o -name '*.appex' \) -print0)
 	# Pass 2 — bare Mach-O binaries placed at non-standard locations
 	# (e.g. ActiveSpace's Contents/Resources/switch_helper). codesign on
