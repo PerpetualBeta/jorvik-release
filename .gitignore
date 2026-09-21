@@ -1,1 +1,14 @@
 .DS_Store
+
+# Local-only estate tooling.
+#
+# tools/estate-audit.sh answers "what would be lost if this Mac died right now?" —
+# it walks every repo for unpushed work and prints a checklist of the things that
+# live outside git. Useful, and deliberately not published: this repository is
+# public, and that checklist is an inventory of which private keys and credentials
+# exist on the machine and where. Harmless to anyone without the Mac, a shopping
+# list to anyone with it.
+#
+# Ignored rather than committed or deleted. It stays where it is and stops
+# showing up as untracked in every audit.
+tools/estate-audit.sh
