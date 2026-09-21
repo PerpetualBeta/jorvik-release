@@ -147,11 +147,30 @@ SDK := $(shell xcrun --sdk macosx --show-sdk-path)
 # contains a space (e.g. "/Users/jonathanhollin/Desktop/Jorvik Software/...").
 # Inside recipes, paths are quoted so the shell handles spaces correctly.
 
-.PHONY: release build stamp sign notarise staple package package-zip package-pkg publish clean _deregister-staged
+.PHONY: release build build-impl stamp sign notarise staple package package-zip package-pkg publish clean _deregister-staged
 
 release: package
 	@$(MAKE) --no-print-directory _deregister-staged
 	@echo "✅ release: $(BUNDLE_NAME) $(VERSION) ($(BUILD_NUMBER))"
+
+# ── build: whichever BUILD_SYSTEM applies, then deregister ───────────────────
+# The three `build-impl` recipes below are per build system and only one is ever
+# defined. This wrapper is the public target, and it exists so that a bare
+# `gmake build` cleans up after itself the way `release` already does.
+#
+# Why it matters. Staging a .app anywhere Spotlight indexes registers it with
+# LaunchServices, and it then shows up beside the real /Applications install:
+# a second hit in Spotlight, a second entry in "Allow in the Menu Bar", and a
+# way to launch the wrong binary by accident. `release` has deregistered its
+# staged bundle for a long time; `build` did not, and `gmake build` is the
+# canonical compile-check, so the duplicates accumulated silently. Found on
+# MenuTidy 2026-09-21 after ten verification builds in a day left the artefact
+# registered and Spotlight offering two MenuTidys.
+#
+# Deregistering does not delete anything and is best-effort, so it cannot fail a
+# build. The bundle re-registers by itself if it is ever launched.
+build: build-impl
+	@$(MAKE) --no-print-directory _deregister-staged
 
 # ── publish: the headless counterpart to Release Manager's release stage ──────
 # `release` stops at a signed, notarised, stapled package on disk. Getting that
@@ -641,7 +660,7 @@ else
 DEV_DEFINE_FLAGS :=
 endif
 
-build:
+build-impl:
 	@echo "→ build $(PRODUCT_NAME) (swiftc, universal)"
 	@mkdir -p "$(BUILT_BUNDLE)/Contents/MacOS" "$(BUILT_BUNDLE)/Contents/Resources"
 	# Per-arch compile, then lipo. arm64 first, x86_64 second, then merge.
@@ -695,7 +714,7 @@ endif  # swiftc
 
 ifeq ($(BUILD_SYSTEM),xcode)
 
-build:
+build-impl:
 	@echo "→ build $(PRODUCT_NAME) (xcodebuild, universal)"
 	# Strip stray com.apple.quarantine xattrs from vendored frameworks
 	# (Safari downloads attach this; it silently corrupts signatures).
@@ -793,7 +812,7 @@ else
 SPM_EMBED_FLAGS :=
 endif
 
-build:
+build-impl:
 	@echo "→ build $(PRODUCT_NAME) (swift build, universal)"
 	swift build -c release --arch arm64 --arch x86_64 \
 		--product "$(SPM_PRODUCT)" $(SPM_EMBED_FLAGS)
