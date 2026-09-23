@@ -147,7 +147,7 @@ SDK := $(shell xcrun --sdk macosx --show-sdk-path)
 # contains a space (e.g. "/Users/jonathanhollin/Desktop/Jorvik Software/...").
 # Inside recipes, paths are quoted so the shell handles spaces correctly.
 
-.PHONY: release build build-impl stamp sign notarise staple package package-zip package-pkg publish clean _deregister-staged
+.PHONY: release build build-impl stamp sign notarise staple package package-zip package-pkg publish verify clean _deregister-staged
 
 release: package
 	@$(MAKE) --no-print-directory _deregister-staged
@@ -170,6 +170,43 @@ release: package
 # Deregistering does not delete anything and is best-effort, so it cannot fail a
 # build. The bundle re-registers by itself if it is ever launched.
 build: build-impl
+	@$(MAKE) --no-print-directory _deregister-staged
+
+# ── verify: check a released build, then put LaunchServices back ─────────────
+#
+# `xcrun stapler validate` REGISTERS the bundle it validates. Measured
+# 2026-09-23 on MenuTidy as a single variable: deregister → clean, stapler
+# validate → registered, deregister → clean. `codesign --verify` and
+# `spctl --assess` leave it alone; stapler is the only one that does this.
+#
+# That is why duplicates kept coming back after ea60840 taught `build` and
+# `release` to clean up after themselves. The verification pass that follows a
+# release re-created exactly what the release had just removed, so nine releases
+# in a day left nine build-tree bundles registered beside the real installs.
+#
+# The checks therefore live here, with the deregister after them, rather than
+# being typed by hand each time and remembered. Same reasoning as `publish`
+# creating the tag: a step you can forget is not a fix.
+verify:
+	@if [[ ! -d "$(INSTALLED_BUNDLE)" ]]; then
+	  echo "✗ nothing to verify at $(INSTALLED_BUNDLE) — run 'gmake release' first" >&2
+	  exit 1
+	fi
+	echo "→ verify $(BUNDLE_NAME)"
+	PLIST="$(INSTALLED_BUNDLE)/Contents/Info.plist"
+	echo "   version:   $$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$$PLIST")"
+	echo "   build:     $$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$$PLIST")"
+	codesign --verify --deep --strict "$(INSTALLED_BUNDLE)"
+	echo "   codesign:  ok"
+	# -vv or spctl prints nothing at all on success.
+	echo "   app:       $$(spctl --assess -vv --type execute "$(INSTALLED_BUNDLE)" 2>&1 | sed -n '2p')"
+	xcrun stapler validate "$(INSTALLED_BUNDLE)" >/dev/null
+	echo "   stapled:   ok"
+	if [[ -f "$(PKG_PATH)" ]]; then
+	  echo "   pkg:       $$(spctl --assess -vv --type install "$(PKG_PATH)" 2>&1 | sed -n '2p')"
+	  xcrun stapler validate "$(PKG_PATH)" >/dev/null
+	  echo "   pkg staple: ok"
+	fi
 	@$(MAKE) --no-print-directory _deregister-staged
 
 # ── publish: the headless counterpart to Release Manager's release stage ──────
@@ -600,6 +637,17 @@ _deregister-staged:
 	  for HELPER in $(HELPER_TARGETS); do
 	    HP=$$(echo "$$HELPER" | cut -d: -f2)
 	    if [ -d "$(OUT_DIR)/$$HP" ]; then "$(LSREGISTER)" -u "$(OUT_DIR)/$$HP" >/dev/null 2>&1 || true; fi
+	  done
+	  # Nested .apps too. An embedded Sparkle carries Updater.app inside its
+	  # framework, and that registers in its own right: deregistering only the
+	  # outer bundle leaves a stray "Updater" behind. Found 2026-09-23 with
+	  # twenty of them across the estate, one per Sparkle-using repo.
+	  for b in "$(BUILT_BUNDLE)" "$(INSTALLED_BUNDLE)" "$(CURDIR)"; do
+	    if [ -d "$$b" ]; then
+	      while IFS= read -r nested; do
+	        [ -n "$$nested" ] && "$(LSREGISTER)" -u "$$nested" >/dev/null 2>&1 || true
+	      done < <(find "$$b" -name '*.app' -path '*.framework/*' -maxdepth 8 2>/dev/null)
+	    fi
 	  done
 	  echo "→ deregistered staged bundle(s) from LaunchServices"
 	fi
