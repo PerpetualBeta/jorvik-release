@@ -288,6 +288,22 @@ stamp: build
 
 sign: stamp
 	@echo "→ sign $(PRODUCT_NAME)"
+	# An embedded Sparkle must be complete, or the release installs but can never
+	# install a later update ("Cannot retrieve path for auxiliary tool: Updater.app").
+	# The repos' `*.app` gitignore also matches Sparkle's Updater.app, so a fresh
+	# clone can carry a framework without it, and the build succeeds regardless.
+	SPARKLE="$(BUILT_BUNDLE)/Contents/Frameworks/Sparkle.framework/Versions/B"
+	if [[ -d "$$SPARKLE" ]]; then
+		for PART in Updater.app/Contents/MacOS/Updater Autoupdate \
+		            XPCServices/Installer.xpc XPCServices/Downloader.xpc; do
+			if [[ ! -e "$$SPARKLE/$$PART" ]]; then
+				echo "❌ Sparkle.framework in the build has no $$PART. The vendored copy"
+				echo "   in this repo is incomplete. Copy a complete one in (jorvik-kb"
+				echo "   tools/studio-sparkle.sh) and build again. Nothing was signed."
+				exit 1
+			fi
+		done
+	fi
 	xattr -cr "$(BUILT_BUNDLE)"
 	# Recursively sign every embedded framework (leaves first).
 	for FW in $(EMBEDDED_FRAMEWORKS); do
