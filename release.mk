@@ -771,6 +771,11 @@ build-impl:
 	# Embed frameworks.
 	for FW in $(EMBEDDED_FRAMEWORKS); do
 		mkdir -p "$(BUILT_BUNDLE)/Contents/Frameworks"
+		# Remove any previous copy first. `cp -R` onto an existing framework mixes
+		# stale files with fresh ones, and fails outright when the layout changed
+		# between versions (Sparkle 2.9.1 → 2.11.0: SUUpdatePermissionPrompt.nib
+		# went from a directory to a file, so the copy died "Is a directory").
+		rm -rf "$(BUILT_BUNDLE)/Contents/Frameworks/$$FW.framework"
 		cp -R "$$FW.framework" "$(BUILT_BUNDLE)/Contents/Frameworks/"
 	done
 
@@ -909,6 +914,8 @@ build-impl:
 	fi
 	for FW in $(EMBEDDED_FRAMEWORKS); do
 		mkdir -p "$(BUILT_BUNDLE)/Contents/Frameworks"
+		# Remove any previous copy first, same reason as the swiftc path above.
+		rm -rf "$(BUILT_BUNDLE)/Contents/Frameworks/$$FW.framework"
 		cp -R "$$FW.framework" "$(BUILT_BUNDLE)/Contents/Frameworks/"
 	done
 
