@@ -530,21 +530,37 @@ ifdef DISTRIBUTION_XML
 	fi
 	echo "→ pkgbuild main $(PKG_MAIN_FILENAME) ($(PKG_MAIN_IDENTIFIER))"
 	rm -f "$(OUT_DIR)/$(PKG_MAIN_FILENAME)"
+	# Same staging pattern as the single-component branch below: `pkgbuild
+	# --component` defaults to BundleIsRelocatable=YES, and the Installer
+	# then searches the volumes for a bundle carrying the same ID and
+	# installs over THAT instead of --install-location. Stage the bundle
+	# into a clean dir, generate a component plist via --analyze, force
+	# BundleIsRelocatable=NO, and build with --root.
+	MAIN_STAGING="$(OUT_DIR)/_pkg_staging_main"
+	MAIN_COMPONENT_PLIST="$(OUT_DIR)/_pkg_component_main.plist"
+	rm -rf "$$MAIN_STAGING" "$$MAIN_COMPONENT_PLIST"
+	mkdir -p "$$MAIN_STAGING"
+	cp -R "$(BUILT_BUNDLE)" "$$MAIN_STAGING/"
+	pkgbuild --analyze --root "$$MAIN_STAGING" "$$MAIN_COMPONENT_PLIST"
+	plutil -replace 0.BundleIsRelocatable -bool NO "$$MAIN_COMPONENT_PLIST"
 	if [[ -n "$(PKG_MAIN_SCRIPTS)" && -d "$(PKG_MAIN_SCRIPTS)" ]]; then
-		pkgbuild --component "$(BUILT_BUNDLE)" \
+		pkgbuild --root "$$MAIN_STAGING" \
+			--component-plist "$$MAIN_COMPONENT_PLIST" \
 			--identifier "$(PKG_MAIN_IDENTIFIER)" \
 			--version "$(VERSION)" \
 			--install-location "$(INSTALL_ROOT)" \
 			--scripts "$(PKG_MAIN_SCRIPTS)" \
 			"$(OUT_DIR)/$(PKG_MAIN_FILENAME)"
 	else
-		pkgbuild --component "$(BUILT_BUNDLE)" \
+		pkgbuild --root "$$MAIN_STAGING" \
+			--component-plist "$$MAIN_COMPONENT_PLIST" \
 			--identifier "$(PKG_MAIN_IDENTIFIER)" \
 			--version "$(VERSION)" \
 			--install-location "$(INSTALL_ROOT)" \
 			"$(OUT_DIR)/$(PKG_MAIN_FILENAME)"
 	fi
-	# Helper component pkgs.
+	rm -rf "$$MAIN_STAGING" "$$MAIN_COMPONENT_PLIST"
+	# Helper component pkgs. Same staging pattern per helper.
 	for HELPER in $(HELPER_TARGETS); do
 		HELPER_PRODUCT=$$(echo "$$HELPER" | cut -d: -f2)
 		HELPER_PKG_ID=$$(echo "$$HELPER" | cut -d: -f4)
@@ -555,11 +571,20 @@ ifdef DISTRIBUTION_XML
 		esac
 		echo "→ pkgbuild helper $$HELPER_PKG_FILE ($$HELPER_PKG_ID)"
 		rm -f "$(OUT_DIR)/$$HELPER_PKG_FILE"
-		pkgbuild --component "$(OUT_DIR)/$$HELPER_PRODUCT" \
+		HELPER_STAGING="$(OUT_DIR)/_pkg_staging_helper"
+		HELPER_COMPONENT_PLIST="$(OUT_DIR)/_pkg_component_helper.plist"
+		rm -rf "$$HELPER_STAGING" "$$HELPER_COMPONENT_PLIST"
+		mkdir -p "$$HELPER_STAGING"
+		cp -R "$(OUT_DIR)/$$HELPER_PRODUCT" "$$HELPER_STAGING/"
+		pkgbuild --analyze --root "$$HELPER_STAGING" "$$HELPER_COMPONENT_PLIST"
+		plutil -replace 0.BundleIsRelocatable -bool NO "$$HELPER_COMPONENT_PLIST"
+		pkgbuild --root "$$HELPER_STAGING" \
+			--component-plist "$$HELPER_COMPONENT_PLIST" \
 			--identifier "$$HELPER_PKG_ID" \
 			--version "$(VERSION)" \
 			--install-location "$$HELPER_INSTALL_ROOT" \
 			"$(OUT_DIR)/$$HELPER_PKG_FILE"
+		rm -rf "$$HELPER_STAGING" "$$HELPER_COMPONENT_PLIST"
 	done
 	# Combine via productbuild. --resources points at Welcome.html etc.
 	PB_RESOURCES_FLAG=""
@@ -595,12 +620,9 @@ else
 	# Stage the bundle into a clean dir, generate a component plist
 	# via --analyze, force BundleIsRelocatable=NO, and build with
 	# --root. The pkg now lands exactly where INSTALL_ROOT says.
-	#
-	# (TODO: the multi-component / DISTRIBUTION_XML branch above has
-	# the same defaulting; ASCII Saver hasn't hit it because savers
-	# install to /Library/Screen Savers which the volume search
-	# doesn't find dev builds in. Worth migrating that branch to the
-	# same pattern next time it's touched.)
+	# The multi-component / DISTRIBUTION_XML branch above uses the same
+	# pattern for its main and helper components (open-follow-ups §14,
+	# fixed 2026-12-19).
 	BUNDLE_FOR_PKG="$(BUILT_BUNDLE)"
 	if [[ -d "$(INSTALLED_BUNDLE)" && "$(INSTALL_NAME)" != "$(PRODUCT_NAME)" ]]; then
 		BUNDLE_FOR_PKG="$(INSTALLED_BUNDLE)"
