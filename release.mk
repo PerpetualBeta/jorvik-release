@@ -147,7 +147,7 @@ SDK := $(shell xcrun --sdk macosx --show-sdk-path)
 # contains a space (e.g. "/Users/jonathanhollin/Desktop/Jorvik Software/...").
 # Inside recipes, paths are quoted so the shell handles spaces correctly.
 
-.PHONY: release build build-impl stamp sign notarise staple package package-zip package-pkg publish verify clean _deregister-staged
+.PHONY: release build build-impl stamp sign notarise staple package package-zip package-pkg publish verify clean _deregister-staged _assert-bundle-icon
 
 release: package
 	@$(MAKE) --no-print-directory _deregister-staged
@@ -171,6 +171,30 @@ release: package
 # build. The bundle re-registers by itself if it is ever launched.
 build: build-impl
 	@$(MAKE) --no-print-directory _deregister-staged
+	@$(MAKE) --no-print-directory _assert-bundle-icon
+
+# ── icon assertion ────────────────────────────────────────────────────────────
+# A bundle that declares CFBundleIconFile but ships no icon gets a generic
+# app icon, and nothing in the build complains. Lookout 1.3.3 shipped an
+# icon-less release on 2026-12-19: its AppIcon.icns was gitignored and
+# generated outside the pipeline, the fresh clone never had it, and the
+# root-icon copy skipped silently (KB conventions/gitignored-icon-silent-
+# no-icon-release). Fail loudly instead. Scoped: only bundles that DECLARE
+# CFBundleIconFile. Icon-name-only bundles (actool Assets.car) and savers do
+# not declare it, so they are untouched.
+_assert-bundle-icon:
+	@PLIST="$(BUILT_BUNDLE)/Contents/Info.plist"; \
+	ICON_KEY=$$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$$PLIST" 2>/dev/null || true); \
+	if [[ "$$ICON_KEY" != "" && "$$ICON_KEY" != "Does not exist" ]]; then \
+	  if [[ ! -e "$(BUILT_BUNDLE)/Contents/Resources/$$ICON_KEY" ]] \
+	     && ! ls "$(BUILT_BUNDLE)/Contents/Resources/"*.icns >/dev/null 2>&1 \
+	     && [[ ! -e "$(BUILT_BUNDLE)/Contents/Resources/Assets.car" ]]; then \
+	    echo "❌ $(PRODUCT_NAME) declares CFBundleIconFile=$$ICON_KEY but the bundle has no icon:" >&2; \
+	    echo "   no $(ICON_KEY), no .icns and no Assets.car under Contents/Resources." >&2; \
+	    echo "   Generate or place the icon (e.g. 'make icon') and build again." >&2; \
+	    exit 1; \
+	  fi; \
+	fi
 
 # ── verify: check a released build, then put LaunchServices back ─────────────
 #
